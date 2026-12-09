@@ -115,7 +115,7 @@ pub fn process_diff(
             let (target, origin) = if line.fwd { (&dst, &src) } else { (&src, &dst) };
 
             attr.clear();
-            select(target, origin, &mut rem, &line, &mut attr);
+            select(target, origin, &mut rem, &line, desc_id, &mut attr);
 
             let has_children = origin.has_children(code);
             if has_children {
@@ -160,7 +160,7 @@ pub fn process_diff(
         }
 
         for (code, rem_codes) in &rem {
-            for rem_code in rem_codes {
+            for rem_code in rem_codes.keys() {
                 if rem.contains_key(rem_code) {
                     println!("{rem_code}@{code}: asymmetry found");
                 }
@@ -197,8 +197,9 @@ pub fn parent(code: u32) -> u32 {
 fn select(
     target: &DataTable,
     origin: &DataTable,
-    rem: &mut HashMap<i32, HashSet<i32>>,
+    rem: &mut HashMap<i32, HashMap<i32, Option<u32>>>,
     line: &ChangeLine<'_>,
+    desc_id: Option<u32>,
     res: &mut Vec<u32>,
 ) {
     let code = line.code;
@@ -274,17 +275,27 @@ fn select(
 
         res.push(sel_code);
 
-        // Asymmetry check
+        // Asymmetry and description consistency check
+        let (src_code, dst_code) = if line.fwd {
+            (code, sel_code)
+        } else {
+            (sel_code, code)
+        };
         let (code, res_code) = if line.fwd {
             (-(code as i32), sel_code as i32)
         } else {
             (code as i32, -(sel_code as i32))
         };
 
-        let insert = !rem.get_mut(&res_code).is_some_and(|rem| rem.remove(&code));
-        let set = rem.entry(code).or_default();
-        if insert {
-            set.insert(res_code);
+        if let Some(prev_desc_id) = rem.get_mut(&res_code).and_then(|rem| rem.remove(&code)) {
+            assert_eq!(
+                prev_desc_id, desc_id,
+                "{src_code}->{dst_code}: mismatched description"
+            );
+            rem.entry(code).or_default();
+        } else {
+            let prev = rem.entry(code).or_default().insert(res_code, desc_id);
+            assert!(prev.is_none(), "{src_code}->{dst_code}: duplicate relation");
         }
     }
 }
