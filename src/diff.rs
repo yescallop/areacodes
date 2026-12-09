@@ -118,15 +118,7 @@ pub fn process_diff(
             let (target, origin) = if line.fwd { (&dst, &src) } else { (&src, &dst) };
 
             attr.clear();
-            select(
-                target,
-                origin,
-                &mut rem,
-                &mut non_transfer,
-                &line,
-                desc_id,
-                &mut attr,
-            );
+            select(target, origin, &mut rem, &line, desc_id, &mut attr);
 
             let has_children = origin.has_children(code);
             if !has_children && desc_id.is_none() && attr.is_empty() {
@@ -138,9 +130,12 @@ pub fn process_diff(
                 "undescribed change at {file_stem}.diff:{line_i}"
             );
 
+            if !line.transfer {
+                non_transfer.insert(if line.fwd { -(code as i32) } else { code as i32 });
+            }
+
             if has_children {
-                if !line.transfer {
-                    assert!(attr.is_empty(), "{code}: nonempty attr with children");
+                if !line.transfer && attr.is_empty() {
                     return;
                 }
             } else {
@@ -217,7 +212,6 @@ fn select(
     target: &DataTable,
     origin: &DataTable,
     rem: &mut HashMap<i32, HashMap<i32, Option<u32>>>,
-    non_transfer: &mut HashSet<i32>,
     line: &ChangeLine<'_>,
     desc_id: Option<u32>,
     res: &mut Vec<u32>,
@@ -306,10 +300,6 @@ fn select(
         } else {
             (code as i32, -(sel_code as i32))
         };
-
-        if !line.transfer {
-            non_transfer.insert(code);
-        }
 
         if let Some(prev_desc_id) = rem.get_mut(&res_code).and_then(|rem| rem.remove(&code)) {
             assert_eq!(
