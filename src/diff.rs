@@ -21,6 +21,7 @@ pub fn process_diff(
     let mut src = DataTable::new();
     let mut dst = DataTable::new();
     let mut rem = HashMap::with_capacity(1024);
+    let mut non_transfer = HashSet::with_capacity(512);
     let mut attr = Vec::new();
 
     // Check for possible omission or duplication by calculating
@@ -38,10 +39,12 @@ pub fn process_diff(
             src.insert(code, name.clone());
             codes_src.insert(code, name);
         })?;
+        src.finish();
         read_data(&format!("{DATA_DIRECTORY}/{dst_year}.txt"), |code, name| {
             dst.insert(code, name.clone());
             codes_dst.insert(code, name);
         })?;
+        dst.finish();
 
         let time = dst_year.parse().unwrap();
 
@@ -115,24 +118,34 @@ pub fn process_diff(
             let (target, origin) = if line.fwd { (&dst, &src) } else { (&src, &dst) };
 
             attr.clear();
-            select(target, origin, &mut rem, &line, desc_id, &mut attr);
+            select(
+                target,
+                origin,
+                &mut rem,
+                &mut non_transfer,
+                &line,
+                desc_id,
+                &mut attr,
+            );
 
             let has_children = origin.has_children(code);
-            if has_children {
-                if !line.transfer {
-                    assert!(attr.is_empty(), "{code}: nonempty attr with children");
-                    return;
-                }
-            } else if desc_id.is_none() && attr.is_empty() {
+            if !has_children && desc_id.is_none() && attr.is_empty() {
                 return;
-            } else {
-                assert!(!attr.is_empty(), "{code}: empty attr without children");
             }
 
             assert!(
                 desc_id.is_some(),
                 "undescribed change at {file_stem}.diff:{line_i}"
             );
+
+            if has_children {
+                if !line.transfer {
+                    assert!(attr.is_empty(), "{code}: nonempty attr with children");
+                    return;
+                }
+            } else {
+                assert!(!attr.is_empty(), "{code}: empty attr without children");
+            }
 
             if line.fwd {
                 handle_fwd_diff(FwdDiff {
@@ -159,13 +172,18 @@ pub fn process_diff(
             println!("Dangling description:\n{desc}");
         }
 
-        for (code, rem_codes) in &rem {
-            for rem_code in rem_codes.keys() {
-                if rem.contains_key(rem_code) {
-                    println!("{rem_code}@{code}: asymmetry found");
+        let mut asymmetries = Vec::new();
+        for (&code, rem_codes) in &rem {
+            for &rem_code in rem_codes.keys() {
+                if non_transfer.contains(&rem_code) {
+                    asymmetries.push((rem_code, code));
                 }
             }
         }
+        assert!(
+            asymmetries.is_empty(),
+            "asymmetry found in {file_stem}.diff: {asymmetries:?}"
+        );
 
         if codes_src != codes_dst {
             let codes_src: BTreeSet<_> = codes_src.into_iter().collect();
@@ -177,6 +195,7 @@ pub fn process_diff(
         src.clear();
         dst.clear();
         rem.clear();
+        non_transfer.clear();
         codes_src.clear();
         codes_dst.clear();
     }
@@ -198,6 +217,7 @@ fn select(
     target: &DataTable,
     origin: &DataTable,
     rem: &mut HashMap<i32, HashMap<i32, Option<u32>>>,
+    non_transfer: &mut HashSet<i32>,
     line: &ChangeLine<'_>,
     desc_id: Option<u32>,
     res: &mut Vec<u32>,
@@ -287,12 +307,15 @@ fn select(
             (code as i32, -(sel_code as i32))
         };
 
+        if !line.transfer {
+            non_transfer.insert(code);
+        }
+
         if let Some(prev_desc_id) = rem.get_mut(&res_code).and_then(|rem| rem.remove(&code)) {
             assert_eq!(
                 prev_desc_id, desc_id,
                 "{src_code}->{dst_code}: mismatched description"
             );
-            rem.entry(code).or_default();
         } else {
             let prev = rem.entry(code).or_default().insert(res_code, desc_id);
             assert!(prev.is_none(), "{src_code}->{dst_code}: duplicate relation");
@@ -340,9 +363,15 @@ impl DataTable {
     }
 
     fn insert(&mut self, code: u32, name: String) {
-        self.names_by_code.insert(code, name.clone());
+        let prev = self.names_by_code.insert(code, name.clone());
+        assert!(prev.is_none(), "{code}: duplicate code in data table");
         self.codes_by_name.entry(name).or_default().push(code);
-        self.codes_with_children.insert(self.parent_code(code));
+    }
+
+    fn finish(&mut self) {
+        for &code in self.names_by_code.keys() {
+            self.codes_with_children.insert(self.parent_code(code));
+        }
     }
 
     fn clear(&mut self) {
@@ -387,7 +416,11 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
         return None;
     }
 
-    let code = line[1..7].parse().ok()?;
+    let code = line
+        .get(1..7)
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))?
+        .parse()
+        .ok()?;
 
     if line.as_bytes()[7] != b' ' {
         return None;
@@ -424,11 +457,17 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
 fn parse_attr<'a>(attr: &'a str) -> Option<Vec<Selector<'a>>> {
     let mut res = Vec::new();
     for mut sel in attr.split(',') {
-        if sel.ends_with('?') {
+        if let Some(stripped) = sel.strip_suffix('?') {
+            if stripped.is_empty() {
+                return None;
+            }
             continue;
         }
         if let Some(stripped) = sel.strip_suffix('!') {
             sel = stripped;
+        }
+        if sel.is_empty() {
+            return None;
         }
 
         let sel = match sel {

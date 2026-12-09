@@ -58,7 +58,7 @@ pub fn for_each_line_in(path: impl AsRef<Path>, mut f: impl FnMut(usize, &str)) 
     let mut br = BufReader::new(file);
     let mut buf = String::with_capacity(64);
 
-    let mut i = 0;
+    let mut i = 1;
     while br.read_line(&mut buf)? != 0 {
         if buf.ends_with('\n') {
             buf.pop();
@@ -87,9 +87,13 @@ pub fn read_data(path: &impl AsRef<Path>, mut f: impl FnMut(u32, String)) -> Res
     for_each_line_in(path, |line_i, line| {
         let code = line
             .get(0..6)
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|s| s.parse().ok())
             .unwrap_or_else(|| panic!("invalid line at {file_name}:{line_i}"));
-        assert_eq!(line.as_bytes()[6], b' ');
+        assert!(
+            line.as_bytes().get(6) == Some(&b' ') && line.len() > 7,
+            "invalid line at {file_name}:{line_i}"
+        );
         f(code, line[7..].into());
     })
 }
