@@ -42,7 +42,7 @@ function onDescClick() {
       item.name }}</rt></ruby>
     <template v-else>{{ item.code }}</template>
   </a>
-  <sup v-if="showDesc && !gProps.searchResult.value?.desc">
+  <sup v-if="showDesc && gProps.searchResult.value?.desc == undefined">
     <a href="javascript:" class="desc"
       @click="onDescClick">[{{ desc![1] + 1 }}]</a>
   </sup>

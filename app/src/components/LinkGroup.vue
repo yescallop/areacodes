@@ -34,9 +34,11 @@ const filteredLinkZips = computed(() => {
 </script>
 <template>
   <ul v-if="filteredLinkZips.length" class="links">
-    <li v-for="linkZip in filteredLinkZips" :class="{ rev: linkZip.rev }" :key="linkZip.time">
+    <li v-for="linkZip in filteredLinkZips" :class="{ rev: linkZip.rev }"
+      :key="`${linkZip.time}-${linkZip.rev}`">
       {{ linkZip.rev ? "<=" : "=>" }}
-      <template v-for="(it, index) in linkZip.items" :key="it.item.code">
+      <template v-for="(it, index) in linkZip.items"
+        :key="`${it.item.code}-${it.desc ?? ''}`">
         <template v-if="index != 0">,<wbr /></template>
         <LinkItem :item="it.item" :enabled="it.enabled"
           :desc="it.desc != undefined ? [linkZip.time, it.desc] : undefined"

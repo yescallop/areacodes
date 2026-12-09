@@ -135,7 +135,7 @@ const searchResult = computed(() => {
       resolveRange(code, start, end).forEach(item => hits.add(item));
     }
   } else {
-    let i = binarySearch(nameIndex, t => t.name.localeCompare(text));
+    let i = binarySearch(nameIndex, t => compareStrings(t.name, text));
     while (i < nameIndex.length) {
       const { name, items } = nameIndex[i]!;
       if (!name.startsWith(text)) break;
@@ -315,7 +315,11 @@ function createIndex() {
     });
   });
   nameIndexMap = undefined;
-  nameIndex.sort((a, b) => a.name.localeCompare(b.name));
+  nameIndex.sort((a, b) => compareStrings(a.name, b.name));
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 // Stolen from `slice::binary_search_by` in Rust.
